@@ -409,3 +409,35 @@ func TestTruncate(t *testing.T) {
 		t.Errorf("expected 'line1 line2', got '%s'", got)
 	}
 }
+
+// A workflow triggered several times leaves several runs with one name on the
+// commit. An old cancelled run among later passing ones is not a new failure on
+// every poll.
+func TestDiff_CIFailed_NotReEmittedForSameNameRuns(t *testing.T) {
+	runs := []checks.CheckRun{
+		{Name: "label", Status: "COMPLETED", Conclusion: "CANCELLED", URL: "https://example.com/job/1"},
+		{Name: "label", Status: "COMPLETED", Conclusion: "SUCCESS", URL: "https://example.com/job/2"},
+		{Name: "label", Status: "COMPLETED", Conclusion: "SUCCESS", URL: "https://example.com/job/3"},
+	}
+	old := &pr.State{Number: 1, Status: "open", CheckRuns: runs}
+	new := &pr.State{Number: 1, Status: "open", CheckRuns: runs}
+	if events := Diff(old, new); len(events) != 0 {
+		t.Fatalf("expected no events, got %v", events)
+	}
+}
+
+// A re-run is a new run under the same name: its failure is reported.
+func TestDiff_CIFailed_RerunOfSameNameFails(t *testing.T) {
+	old := &pr.State{Number: 1, Status: "open", CheckRuns: []checks.CheckRun{
+		{Name: "test", Status: "COMPLETED", Conclusion: "FAILURE", URL: "https://example.com/job/1"},
+		{Name: "test", Status: "IN_PROGRESS", URL: "https://example.com/job/2"},
+	}}
+	new := &pr.State{Number: 1, Status: "open", CheckRuns: []checks.CheckRun{
+		{Name: "test", Status: "COMPLETED", Conclusion: "FAILURE", URL: "https://example.com/job/1"},
+		{Name: "test", Status: "COMPLETED", Conclusion: "FAILURE", URL: "https://example.com/job/2"},
+	}}
+	events := Diff(old, new)
+	if len(events) != 1 || events[0].Event != CIFailed || events[0].Details["url"] != "https://example.com/job/2" {
+		t.Fatalf("expected one ci-failed for job 2, got %v", events)
+	}
+}

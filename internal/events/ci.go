@@ -16,7 +16,7 @@ func diffCI(oldChecks, newChecks []checks.CheckRun, now time.Time) []Event {
 	oldMap := checks.BuildMap(oldChecks)
 	for _, check := range newChecks {
 		if check.IsFailed() {
-			oldCheck, existed := oldMap[check.Name]
+			oldCheck, existed := oldMap[check.Key()]
 			if !existed || oldCheck.Conclusion != check.Conclusion {
 				events = append(events, Event{
 					Timestamp: now,

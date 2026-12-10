@@ -38,11 +38,17 @@ func Summarize(runs []CheckRun) Summary {
 	return s
 }
 
-// BuildMap creates a lookup map from check name to CheckRun.
+// Key identifies one run of a check. A commit can carry several runs with the same
+// name (a workflow triggered again, or a job re-run), and each run has its own URL.
+func (c CheckRun) Key() string {
+	return c.Name + "\x00" + c.URL
+}
+
+// BuildMap creates a lookup map from each run's Key to its CheckRun.
 func BuildMap(runs []CheckRun) map[string]CheckRun {
 	m := make(map[string]CheckRun, len(runs))
 	for _, c := range runs {
-		m[c.Name] = c
+		m[c.Key()] = c
 	}
 	return m
 }
