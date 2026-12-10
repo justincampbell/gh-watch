@@ -47,7 +47,7 @@ Run with the **Monitor tool** (not `Bash` with `run_in_background`). Each stdout
 - `description`: `PR $ARGUMENTS state changes`
 - `persistent`: `true` (no timeout — stop with `TaskStop` or end of session)
 
-If no PR number is provided, the PR for the current branch is detected automatically. To watch a PR in another repo, prefix the command with `GH_REPO=owner/repo` (the `pr` subcommand takes a number, not a URL).
+If no PR number is provided, the PR for the current branch is detected automatically. To watch a PR in another repo, pass `-R owner/repo` (the `pr` subcommand takes a number, not a URL).
 
 ## Flags
 

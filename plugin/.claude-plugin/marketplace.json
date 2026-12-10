@@ -7,7 +7,7 @@
     {
       "name": "gh-watch",
       "source": "./",
-      "description": "Watch GitHub pull requests and commits for CI status, reviews, comments, and merge conflicts."
+      "description": "Watch GitHub pull requests, issues, commits, branches, and tags for CI status, reviews, comments, closing, and new commits or tags."
     }
   ]
 }

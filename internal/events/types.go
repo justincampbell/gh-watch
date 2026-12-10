@@ -21,6 +21,12 @@ const (
 	NewCommit               EventType = "new-commit"
 	BranchDeleted           EventType = "branch-deleted"
 	TagCreated              EventType = "tag-created"
+	IssueClosed             EventType = "issue-closed"
+	IssueReopened           EventType = "issue-reopened"
+	LabelAdded              EventType = "label-added"
+	LabelRemoved            EventType = "label-removed"
+	AssigneeChanged         EventType = "assignee-changed"
+	IssueLinkedPR           EventType = "issue-linked-pr"
 )
 
 // Event represents a detected state change.

@@ -10,7 +10,7 @@ gh extension install justincampbell/gh-watch
 
 ## Using with Claude Code
 
-This repo ships a [Claude Code plugin](https://docs.claude.com/en/docs/claude-code/plugins) with skills that let Claude watch PRs, commits, branches, and tags on your behalf.
+This repo ships a [Claude Code plugin](https://docs.claude.com/en/docs/claude-code/plugins) with skills that let Claude watch PRs, issues, commits, branches, and tags on your behalf.
 
 ### Install
 
@@ -28,6 +28,7 @@ The `gh-watch` CLI extension must also be installed (see [Installation](#install
 | Skill | When to use |
 |-------|-------------|
 | `/watch-pr` | Wait for a PR's CI, reviews, comments, or merge state to change |
+| `/watch-issue` | Wait for an issue to be closed, get a reply, or get a linked PR |
 | `/watch-commit` | Wait for CI checks to finish on a specific SHA |
 | `/watch-branch` | Wait for new commits to land on a branch (e.g. `main` merges) |
 | `/watch-tag` | Wait for a new tag, or for a tag that includes a specific commit |
@@ -45,6 +46,18 @@ gh watch <command> [flags]
 #### `gh watch pr [<number>] [flags]`
 
 Watch a pull request for state changes. If no PR number is given, the PR for the current branch is detected automatically.
+
+#### `gh watch issue <number-or-url> [flags]`
+
+Watch an issue for comments, labels, assignees, linked pull requests, and closing or reopening. Accepts an issue number (in the current repo, or the one given with `-R`) or a full GitHub issue URL:
+
+```
+gh watch issue 12
+gh watch issue 12 -R owner/repo --exit-on issue-closed
+gh watch issue https://github.com/owner/repo/issues/12
+```
+
+`issue-closed` carries the close reason (`COMPLETED`, `NOT_PLANNED`, `DUPLICATE`) and, when a pull request or commit closed the issue, its URL in `closed_by_url`. Unlike `pr-merged`/`pr-closed`, it does not end the watch on its own, so a reopen can still be seen; use `--exit-on issue-closed` to stop when the issue closes. If the issue is already closed when watching begins, `issue-closed` is reported immediately with `"preexisting": true`.
 
 #### `gh watch commit <sha-or-url> [flags]`
 
@@ -79,6 +92,7 @@ gh watch tag --match 'v*' --contains abc1234
 
 | Flag | Description | Default |
 |------|-------------|---------|
+| `-R`, `--repo` | Repository to watch, as `[HOST/]OWNER/REPO` | current repository |
 | `--interval` | Polling interval | `60s` |
 | `--exit` | Exit after any state change | `false` |
 | `--exit-on` | Exit after specific event types (comma-separated) | |
@@ -115,6 +129,12 @@ Watch a commit's CI from another repo:
 gh watch commit https://github.com/owner/repo/commit/abc1234
 ```
 
+Wait for an issue in another repo to be closed, then exit:
+
+```
+gh watch issue 12 -R owner/repo --exit-on issue-closed
+```
+
 Wait for a release tag that includes a merged commit, then exit:
 
 ```
@@ -144,13 +164,18 @@ The first event emitted is always `initial-state` — a snapshot of the resource
 | `ci-passed` | All required checks are passing |
 | `ci-failed` | A required check has failed |
 | `review-submitted` | A review was submitted |
-| `comment-added` | A new comment was posted |
+| `comment-added` | A new comment was posted on the PR or issue |
 | `merge-conflict-changed` | The PR's mergeable state changed |
 | `merge-queue-entered` | The PR was added to the merge queue |
 | `merge-queue-status-changed` | The PR's merge queue entry changed state (e.g. `AWAITING_CHECKS` → `UNMERGEABLE`) |
 | `merge-queue-removed` | The PR left the merge queue without merging (e.g. kicked out on failure) |
 | `pr-merged` | The PR was merged (terminal) |
 | `pr-closed` | The PR was closed (terminal) |
+| `issue-closed` | The issue was closed, with `state_reason` and the closing PR or commit in `closed_by_url` (`"preexisting": true` if already closed at watch start) |
+| `issue-reopened` | A closed issue was reopened |
+| `label-added` / `label-removed` | A label was added to or removed from the issue |
+| `assignee-changed` | The issue's assignees changed |
+| `issue-linked-pr` | A pull request that references or closes the issue appeared |
 | `new-commit` | A new commit was pushed to a watched branch |
 | `tag-created` | A new tag appeared (in `--contains` mode, only tags including the target commit; `"preexisting": true` if it already existed at watch start) |
 

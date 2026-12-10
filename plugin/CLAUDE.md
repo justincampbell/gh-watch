@@ -1,6 +1,6 @@
 # gh-watch plugin
 
-Watches GitHub resources for state changes — pull requests (CI, reviews, comments, merge conflicts), commits (CI status), branches (new commits), and tags (new tags, optionally ones including a specific commit).
+Watches GitHub resources for state changes — pull requests (CI, reviews, comments, merge conflicts), issues (comments, closing, labels, linked PRs), commits (CI status), branches (new commits), and tags (new tags, optionally ones including a specific commit).
 
 ## Requires
 
@@ -13,6 +13,8 @@ gh extension install justincampbell/gh-watch
 ## Usage
 
 Use the `/watch-pr` skill to monitor a PR after pushing code or when waiting for CI/reviews.
+
+Use the `/watch-issue` skill to monitor an issue — useful when waiting for an issue to be closed (e.g. a feature landing elsewhere) or for a reply.
 
 Use the `/watch-commit` skill to monitor a commit's CI checks — useful when waiting for a build to finish on a specific SHA.
 
