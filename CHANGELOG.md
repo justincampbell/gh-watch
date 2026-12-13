@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/srnnkls/gh-watch/compare/v0.6.0...v0.7.0) (2026-12-13)
+
+
+### Features
+
+* start and deliver agent watches with gh watch hook ([7948003](https://github.com/srnnkls/gh-watch/commit/7948003cf2f695dee670f7d65ebad28900d72aeb))
+
 ## [0.6.0](https://github.com/srnnkls/gh-watch/compare/v0.5.1...v0.6.0) (2026-12-10)
 
 
