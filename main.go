@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -28,6 +30,7 @@ import (
 	"github.com/justincampbell/gh-watch/internal/events"
 	"github.com/justincampbell/gh-watch/internal/excerpt"
 	"github.com/justincampbell/gh-watch/internal/ghapi"
+	"github.com/justincampbell/gh-watch/internal/hook"
 	"github.com/justincampbell/gh-watch/internal/listen"
 	"github.com/justincampbell/gh-watch/internal/output"
 	"github.com/justincampbell/gh-watch/internal/poller"
@@ -46,7 +49,18 @@ type options struct {
 	repo     string
 	state    string
 	noSelf   bool
+	only     []string
+	format   string
+	verdict  bool
+	send     string
+	reported bool
 	wake     func(context.Context) (<-chan struct{}, func())
+}
+
+// view is how a watch presents itself: its events as <gh-watch> elements, and the events that settle it.
+type view struct {
+	element  output.Element
+	verdicts []events.EventType
 }
 
 func main() {
@@ -79,6 +93,16 @@ func main() {
 	rootCmd.PersistentFlags().StringVarP(&opts.repo, "repo", "R", "", "Repository as [HOST/]OWNER/REPO (default: current repository)")
 	rootCmd.PersistentFlags().StringVar(&opts.state, "state", "", "Save the last snapshot here after each poll and resume from it on start")
 	rootCmd.PersistentFlags().BoolVar(&opts.noSelf, "exclude-self", false, "Drop events whose actor is the authenticated user")
+	rootCmd.PersistentFlags().StringSliceVar(&opts.only, "only", nil, "Report only these event types; TYPE:KIND keeps only its events of that kind (e.g. pr-pushed:force)")
+	rootCmd.PersistentFlags().StringVar(&opts.format, "format", "json", "Output format: json, or element for <gh-watch> elements")
+	rootCmd.PersistentFlags().BoolVar(&opts.verdict, "verdict", false, "Report only the event that settled the watch once it ends, or a timeout or watch-error event")
+	rootCmd.PersistentFlags().StringVar(&opts.send, "send", "", "Also send each report to this hc terminal (hc send)")
+	rootCmd.PersistentPreRunE = func(*cobra.Command, []string) error {
+		if opts.format != "json" && opts.format != "element" {
+			return fmt.Errorf("invalid --format %q: want json or element", opts.format)
+		}
+		return nil
+	}
 	rootCmd.SilenceUsage = true
 	rootCmd.SilenceErrors = true
 
@@ -134,7 +158,14 @@ func main() {
 				return fmt.Errorf("invalid --events %q: want auto or off", eventsMode)
 			}
 
-			return watch(opts, client, fmt.Sprintf("pr:%s/%s#%d", owner, repoName, number), poller.Config[pr.State]{
+			v := view{
+				element: output.Element{
+					Resource: []output.Attr{{Key: "repo", Value: owner + "/" + repoName}, {Key: "pr", Value: strconv.Itoa(number)}},
+					URL:      fmt.Sprintf("https://github.com/%s/%s/pull/%d", owner, repoName, number),
+				},
+				verdicts: []events.EventType{events.PRMerged, events.PRClosed},
+			}
+			return watch(&opts, client, fmt.Sprintf("pr:%s/%s#%d", owner, repoName, number), v, poller.Config[pr.State]{
 				Since: sinceFunc(sinceTime, (*pr.State).Before),
 				Fetch: func() (*pr.State, error) {
 					return fetcher.Fetch(owner, repoName, number)
@@ -184,7 +215,15 @@ func main() {
 
 			cfg := commitWatch(fetcher, env, owner, repoName, sha)
 			cfg.Since = sinceFunc(sinceTime, (*commit.State).Before)
-			return watch(opts, client, fmt.Sprintf("commit:%s/%s@%s", owner, repoName, sha), cfg)
+			v := view{
+				element:  output.Element{Resource: []output.Attr{{Key: "repo", Value: owner + "/" + repoName}, {Key: "sha", Value: short(sha)}}},
+				verdicts: []events.EventType{events.CIAllPassed, events.CIFailed},
+			}
+			if opts.format == "element" {
+				title := strings.TrimSpace("CI for " + short(sha) + " " + commitSubject(client, owner, repoName, sha))
+				v.element.Title = func(events.Event) string { return title }
+			}
+			return watch(&opts, client, fmt.Sprintf("commit:%s/%s@%s", owner, repoName, sha), v, cfg)
 		},
 	}
 
@@ -201,7 +240,8 @@ func main() {
 			branchName := args[0]
 			fetcher := branch.NewFetcher()
 
-			return watch(opts, nil, fmt.Sprintf("branch:%s/%s:%s", owner, repoName, branchName), poller.Config[branch.State]{
+			v := view{element: output.Element{Resource: []output.Attr{{Key: "repo", Value: owner + "/" + repoName}, {Key: "branch", Value: branchName}}}}
+			return watch(&opts, nil, fmt.Sprintf("branch:%s/%s:%s", owner, repoName, branchName), v, poller.Config[branch.State]{
 				Fetch: func() (*branch.State, error) {
 					return fetcher.Fetch(owner, repoName, branchName)
 				},
@@ -225,7 +265,8 @@ func main() {
 			}
 			fetcher := tag.NewFetcher()
 
-			return watch(opts, nil, fmt.Sprintf("tag:%s/%s:%s:%s", owner, repoName, tagMatch, contains), poller.Config[tag.State]{
+			v := view{element: output.Element{Resource: []output.Attr{{Key: "repo", Value: owner + "/" + repoName}}}}
+			return watch(&opts, nil, fmt.Sprintf("tag:%s/%s:%s:%s", owner, repoName, tagMatch, contains), v, poller.Config[tag.State]{
 				Fetch: func() (*tag.State, error) {
 					return fetcher.Fetch(owner, repoName, tagMatch, contains)
 				},
@@ -281,7 +322,18 @@ func main() {
 			rules := release.Rules{Expect: relExpect, MinAssets: relMin, Grace: relGrace}
 
 			cfg := releaseWatch(release.NewFetcher(client, target), env, rules, owner, repoName)
-			return watch(opts, client, fmt.Sprintf("release:%s/%s:%s:%s:%s", owner, repoName, target.Tag, relCommit, relAfter), cfg)
+			named := cmp.Or(target.Tag, relCommit, relAfter)
+			v := view{
+				element: output.Element{
+					Resource: []output.Attr{{Key: "repo", Value: owner + "/" + repoName}},
+					Title: func(e events.Event) string {
+						tag, _ := e.Details["tag"].(string)
+						return "Release " + cmp.Or(tag, named)
+					},
+				},
+				verdicts: []events.EventType{events.ReleaseReady, events.ReleaseBuildFailed, events.ReleaseIncomplete},
+			}
+			return watch(&opts, client, fmt.Sprintf("release:%s/%s:%s:%s:%s", owner, repoName, target.Tag, relCommit, relAfter), v, cfg)
 		},
 	}
 
@@ -304,20 +356,64 @@ func main() {
 	releaseCmd.Flags().DurationVar(&relGrace, "asset-grace", 2*time.Minute, "How long assets may lag behind published release and passed builds before release-incomplete")
 	releaseCmd.Flags().StringArrayVar(&relFlows, "workflow", nil, "Workflow (name or file name) whose runs build the release (repeatable; default: release workflows)")
 
+	hookCmd := &cobra.Command{
+		Use:   "hook",
+		Short: "Start watches from an agent's PostToolUse hook",
+		Long: "Reads a Claude Code or Codex PostToolUse event on stdin. Run by an agent in an hc terminal\n" +
+			"(HC_TERMINAL_ID), it watches CI after a git push, the PR after gh pr create or gh pr ready, the\n" +
+			"merge commit after gh pr merge, and the release after a release PR's merge or a tag push. Each\n" +
+			"watch runs in a background hc terminal under the agent's and sends its reports to the agent as\n" +
+			"<gh-watch> elements; the hook's answer tells the agent not to poll. Failures never block the agent.",
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			_ = os.Setenv("GH_NO_UPDATE_NOTIFIER", "1")
+			h := hook.Hook{Terminal: os.Getenv("HC_TERMINAL_ID"), Run: runIn, Now: time.Now, StateDir: stateDir()}
+			if err := h.Handle(os.Stdin, os.Stdout); err != nil {
+				fmt.Fprintln(os.Stderr, "gh watch hook:", err)
+			}
+			return nil
+		},
+	}
+
 	rootCmd.AddCommand(tagCmd)
+	rootCmd.AddCommand(hookCmd)
 	rootCmd.AddCommand(releaseCmd)
 
-	os.Exit(exitCode(rootCmd.Execute()))
+	err := rootCmd.Execute()
+	if opts.verdict && !opts.reported {
+		opts.writer(output.Element{}).Write(unsettled(err))
+	}
+	os.Exit(exitCode(err))
 }
 
 // watch runs the poller with the options shared by every command.
-func watch[S any](opts options, client *ghapi.Client, resource string, cfg poller.Config[S]) error {
+func watch[S any](opts *options, client *ghapi.Client, resource string, v view, cfg poller.Config[S]) (err error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	writer := &output.Writer{JSON: os.Stdout}
-	cfg.OnEvents = writer.WriteEvents
+	writer := opts.writer(v.element)
 	cfg.ExitOn = buildExitOnEvents(opts.exit, opts.exitOn)
+	var settled *events.Event
+	if opts.verdict {
+		on := append(slices.Clone(cfg.ExitOn), v.verdicts...)
+		cfg.OnEvents = func(evts []events.Event) {
+			for i := range evts {
+				if settles(opts.once, on, evts[i]) {
+					settled = &evts[i]
+				}
+			}
+		}
+		defer func() {
+			if settled == nil {
+				e := unsettled(err)
+				settled = &e
+			}
+			writer.Write(*settled)
+			opts.reported = true
+		}()
+	} else {
+		cfg.OnEvents = writer.WriteEvents
+	}
 	cfg.Once = opts.once
 	cfg.Timeout = opts.timeout
 
@@ -367,6 +463,90 @@ func watch[S any](opts options, client *ghapi.Client, resource string, cfg polle
 	}
 
 	return poller.Run(ctx, cfg)
+}
+
+// writer writes events in the --format, kept by --only and sent to --send.
+func (o *options) writer(el output.Element) *output.Writer {
+	w := &output.Writer{Out: os.Stdout, Only: output.ParseMatches(o.only)}
+	if o.format == "element" {
+		w.Render = el.Render
+	}
+	if o.send != "" {
+		w.Send = output.HCSend(o.send)
+	}
+	return w
+}
+
+// settles reports whether e settles a watch that ends on the given events, or on any with --once.
+func settles(once bool, on []events.EventType, e events.Event) bool {
+	if e.Event == events.InitialState {
+		return false
+	}
+	return once || slices.ContainsFunc(on, func(t events.EventType) bool { return t == events.AnyEvent || t == e.Event })
+}
+
+// unsettled is the verdict of a watch that ended, with err, before any event settled it.
+func unsettled(err error) events.Event {
+	e := events.Event{Timestamp: time.Now(), Event: events.WatchError, Details: map[string]interface{}{}}
+	var exitErr *poller.ExitError
+	switch {
+	case errors.As(err, &exitErr) && exitErr.Code == poller.ExitTimeout:
+		e.Event, e.Summary = events.Timeout, "no verdict before the timeout"
+	case errors.As(err, &exitErr) && exitErr.Code == poller.ExitInterrupted:
+		e.Summary = "interrupted"
+	case errors.As(err, &exitErr) && exitErr.Err == nil:
+		e.Summary = fmt.Sprintf("gh watch exited %d", exitErr.Code)
+	case err != nil:
+		e.Summary = err.Error()
+	default:
+		e.Summary = "ended without a verdict"
+	}
+	e.ID = string(e.Event) + ":" + e.Timestamp.Format(time.RFC3339)
+	return e
+}
+
+// runIn runs name with args in dir and returns its trimmed stdout.
+func runIn(dir, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...) //nolint:gosec // the hook runs git, gh and hc with arguments it built itself
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// stateDir is where gh watch keeps the state of the watches it starts.
+func stateDir() string {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(base, "gh-watch")
+}
+
+func short(sha string) string {
+	return sha[:min(7, len(sha))]
+}
+
+// commitSubject is the first line of sha's message, from the local repository or else from GitHub; empty when neither has it.
+func commitSubject(client *ghapi.Client, owner, repo, sha string) string {
+	if hexSHA.MatchString(sha) {
+		if out, err := exec.Command("git", "log", "-1", "--format=%s", sha).Output(); err == nil { //nolint:gosec // sha is hex, so git cannot take it for an option
+			return strings.TrimSpace(string(out))
+		}
+	}
+	var c struct {
+		Commit struct {
+			Message string `json:"message"`
+		} `json:"commit"`
+	}
+	if err := client.Get(fmt.Sprintf("repos/%s/%s/commits/%s", owner, repo, sha), &c); err != nil {
+		return ""
+	}
+	subject, _, _ := strings.Cut(c.Commit.Message, "\n")
+	return subject
 }
 
 // commitWatch polls the checks of sha and ends once they all passed (exit 0) or one failed (exit 1).

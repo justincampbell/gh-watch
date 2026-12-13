@@ -42,6 +42,8 @@ const (
 	ReleaseBuildFailed      EventType = "release-build-failed"
 	ReleaseReady            EventType = "release-ready"
 	ReleaseIncomplete       EventType = "release-incomplete"
+	Timeout                 EventType = "timeout"
+	WatchError              EventType = "watch-error"
 )
 
 // Event represents a detected state change.

@@ -35,6 +35,16 @@ The `gh-watch` CLI extension must also be installed (see [Installation](#install
 
 Claude will invoke the right skill automatically when you ask things like *"watch PR 42 and let me know when CI passes"* or *"wait for the build on this commit"*. You can also invoke a skill explicitly by typing its slash command.
 
+### Hook
+
+For agents running in [hc](https://github.com/srnnkls/herdr) terminals, `gh watch hook` starts the right watch after each shell command, without the agent asking. Register it as a `PostToolUse` hook on the shell tool:
+
+```json
+{"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "gh watch hook", "timeout": 10}]}]}}
+```
+
+See [`gh watch hook`](#gh-watch-hook) for what it watches.
+
 ## Usage
 
 ```
@@ -122,6 +132,18 @@ gh watch release --latest-after 30m --timeout 1h
 
 Release readiness counts only the runs of the workflows that build the release, not every check on the tagged commit. By default these are the workflow runs on the tagged commit that were triggered by a `release` event or for the tag itself (a tag push), and those of workflows whose name or file name contains `release`, such as `release.yml` or release-please's workflow, whose job uploads the assets after creating the release. The regular CI on the branch commit that became the release is a different question: it ran before the release existed, it gates merging, and its flaky or cancelled jobs (a CI run cancelled by the next push, say) say nothing about the release's artifacts, so it neither blocks nor fails a release. Statuses and checks from other apps are not counted either. Use `--workflow` when the release is built by a workflow the default does not recognise; to wait on the regular CI too, watch the commit with `gh watch commit`.
 
+#### `gh watch hook`
+
+Reads a Claude Code or Codex `PostToolUse` event on stdin and, when the agent runs in an hc terminal (`HC_TERMINAL_ID`), starts a watch for what its shell command just did:
+
+| Command | Watch |
+|---------|-------|
+| `git push` (also with `git -C <dir>` or after `cd <dir>`) | CI of the pushed commit, unless the branch's PR is already watched; a tag push watches its release instead |
+| `gh pr create`, `gh pr ready [<pr>]` | The open PR: CI verdicts, reviews, review requests, comments, merge, close, reopen, draft, auto-merge and merge-queue changes, and force pushes |
+| `gh pr merge`, `gh-merge` | CI of the merge commit, merged within the last 10 minutes; for a `release-plz-*` or `release-please--*` branch, also the release it creates |
+
+Pushes and merges are watched only in repositories with GitHub Actions workflows. Each watch runs as `gh watch … --format element --send <agent>` in a background hc terminal under the agent's, labelled so a second identical command does not start a second watch; CI and release watches use `--verdict` and give up after 2h and 3h. PR watches keep their state under `$XDG_STATE_HOME/gh-watch/pr/`. The hook answers with `additionalContext` telling the agent the result will arrive and not to poll. It always exits 0: a failure is logged to stderr and never blocks the agent.
+
 ### Flags
 
 | Flag | Description | Default |
@@ -134,6 +156,10 @@ Release readiness counts only the runs of the workflows that build the release, 
 | `--timeout` | Give up after this duration (e.g. `30m`) and exit 124 | none |
 | `--exclude-self` | Drop events whose `actor` is the authenticated user (events without a known actor are kept) | `false` |
 | `--state` | State file: the last snapshot and ETags are saved after each poll; on start, an existing file for the same resource is diffed against instead of emitting `initial-state` | none |
+| `--only` | Report only these event types (comma-separated); `TYPE:KIND` keeps only events whose `details.kind` is `KIND`, such as `pr-pushed:force` | all |
+| `--format` | `json`, or `element` for [`<gh-watch>` elements](#elements) | `json` |
+| `--verdict` | Report a single event once the watch ends: the one that settled it (`ci-passed`, `ci-failed`, `pr-merged`, `pr-closed`, the `release-*` verdicts, or the `--exit-on`/`--once` event), else `timeout` or `watch-error` | `false` |
+| `--send` | Also send each report to this hc terminal with `hc send` | none |
 
 Set `GH_WATCH_DEBUG=1` to log each poll to stderr: the resource and its state, the events found, and the next poll or the exit. Stdout keeps carrying only the JSON events.
 
@@ -224,6 +250,20 @@ Each event is printed as a single line of JSON to **stdout**:
 | `actor` | Login of the user who caused the event, when known (comments, reviews, PR timeline events); omitted otherwise |
 | `details` | Event-specific fields |
 
+### Elements
+
+With `--format element`, each event is a `<gh-watch>` element, written for an agent to read:
+
+```
+<gh-watch repo="acme/rocket" sha="3f2c1a9" event="ci-failed" summary="1 of 4 checks failed" url="https://github.com/acme/rocket/actions/runs/12">
+CI for 3f2c1a9 fix the fuel pump
+test · go test  https://github.com/acme/rocket/actions/runs/12/job/34
+  --- FAIL: TestPump (0.01s)
+</gh-watch>
+```
+
+The attributes name the resource (`repo` and `pr`, `sha`, `branch` or `tag`), then `event`, `actor`, `summary` and `url`; empty ones are left out. The body holds a title for commit and release watches, a comment's or review's body (up to 600 characters), each failed job with its log excerpt, and a ready release's assets.
+
 ### Event Types
 
 The first event emitted is always `initial-state` — a snapshot of the resource at the moment watching began. Subsequent events are state changes.
@@ -259,6 +299,8 @@ The first event emitted is always `initial-state` — a snapshot of the resource
 | `release-build-failed` | A run of a release workflow on the tagged commit failed; `details.failures` carries the same failure excerpts as `ci-failed` |
 | `release-ready` | The release is published, its release builds passed and its assets satisfy `--expect` and `--min-assets` |
 | `release-incomplete` | The release builds passed but assets are missing `--asset-grace` after the release was published and its last build finished (`missing` globs, `min_assets`) |
+| `timeout` | With `--verdict`: `--timeout` elapsed before an event settled the watch |
+| `watch-error` | With `--verdict`: the watch ended without settling, for example because the resource could not be read; `summary` says why |
 
 Checks cover check runs (latest per name), commit statuses (latest per context), and workflow runs that have no jobs yet: queued runs, runs awaiting approval (e.g. from bot branches or first-time contributors) and runs that failed to start. `ci-passed` and `ci-failed` remain the aggregate verdict; `check` and `checks-settled` add detail.
 

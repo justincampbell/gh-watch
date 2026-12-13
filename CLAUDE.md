@@ -4,7 +4,7 @@ A `gh` CLI extension that watches GitHub resources for state changes. See README
 
 ## Architecture
 
-- `main.go` — CLI entry point (cobra). Root command + `pr`, `commit`, `branch`, `tag`, and `release` subcommands.
+- `main.go` — CLI entry point (cobra). Root command + `pr`, `commit`, `branch`, `tag`, `release` and `hook` subcommands; `--verdict` reports the settling event once the watch ends.
 - `internal/checks/` — Shared `CheckRun` type, CI summary helpers, and StatusContext mappers used by both PR and commit.
 - `internal/pr/` — PR state snapshot types and GraphQL fetcher (via go-gh SDK).
 - `internal/commit/` — Commit CI state snapshot types and GraphQL fetcher.
@@ -14,7 +14,8 @@ A `gh` CLI extension that watches GitHub resources for state changes. See README
 - `internal/events/` — Event types and diffing logic. `ci.go` has shared CI diff logic; `diff.go` adds PR-specific events (reviews, comments, merge conflicts); `commit_diff.go` handles commit initial state; `branch_diff.go` emits `new-commit`; `tag_diff.go` emits `tag-created`; `release_diff.go` emits the release, asset and readiness events.
 - `internal/poller/` — Generic poller using Go generics (`Config[S any]`). Pluggable strategy interface (currently `FixedStrategy`). Wraps `Fetch` in `cenkalti/backoff/v5` to retry transient errors (default 30min budget per poll, so a watch outlives a GitHub incident).
 - `internal/retry/` — Classifies API errors as transient (`IsTransient`): GitHub 5xx/429, secondary rate limits (403 + `Retry-After`, surfaced via `RetryAfter`), GraphQL `INTERNAL` errors returned with HTTP 200, network errors, timeouts, and malformed bodies.
-- `internal/output/` — JSON to stdout.
+- `internal/output/` — Writes events as JSON lines or `<gh-watch>` elements (`Element`), filtered by `--only`, to stdout and, with `--send`, to an hc terminal.
+- `internal/hook/` — `gh watch hook`: reads an agent's PostToolUse event and starts CI, PR and release watches in background hc terminals, deduplicated by hc labels.
 - `plugin/` — Claude Code plugin: provides skills for monitoring PRs, commits, branches, tags, and releases.
 
 ## Key design decisions
