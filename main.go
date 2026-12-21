@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -45,30 +46,14 @@ func main() {
 	rootCmd.SilenceUsage = true
 
 	prCmd := &cobra.Command{
-		Use:   "pr [<number>]",
+		Use:   "pr [<number>|<url>|<owner/repo#number>]",
 		Short: "Watch a pull request for state changes",
-		Long:  "Monitors a pull request, polling for changes and printing updates as they occur.",
+		Long:  "Monitors a pull request by number, GitHub URL, or owner/repo#number. With no argument, watches the current branch's PR.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, err := resolveRepo(repoFlag)
+			ref, err := resolvePR(args, repoFlag)
 			if err != nil {
-				return fmt.Errorf("detecting repository: %w", err)
-			}
-
-			owner := repo.Owner
-			repoName := repo.Name
-
-			var number int
-			if len(args) == 1 {
-				number, err = strconv.Atoi(args[0])
-				if err != nil {
-					return fmt.Errorf("invalid PR number: %s", args[0])
-				}
-			} else {
-				number, err = detectPRForCurrentBranch()
-				if err != nil {
-					return err
-				}
+				return err
 			}
 
 			writer := &output.Writer{JSON: os.Stdout}
@@ -76,11 +61,11 @@ func main() {
 			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 			defer cancel()
 
-			fetcher := pr.NewFetcher()
+			fetcher := pr.NewFetcher(ref.host)
 
 			return poller.Run(ctx, poller.Config[pr.State]{
 				Fetch: func() (*pr.State, error) {
-					return fetcher.Fetch(owner, repoName, number)
+					return fetcher.Fetch(ref.owner, ref.repo, ref.number)
 				},
 				Diff: func(old, new *pr.State) []events.Event {
 					return events.Diff(old, new)
@@ -305,6 +290,54 @@ func resolveRepo(flag string) (repository.Repository, error) {
 		return repository.Parse(flag)
 	}
 	return repository.Current()
+}
+
+type prRef struct {
+	host   string
+	owner  string
+	repo   string
+	number int
+}
+
+var (
+	prURL       = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]+)/?([?#].*)?$`)
+	prShorthand = regexp.MustCompile(`^([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)#([0-9]+)$`)
+)
+
+func resolvePR(args []string, repoFlag string) (prRef, error) {
+	var ref prRef
+	if len(args) == 1 {
+		s := args[0]
+		// Qualified references work outside a checkout, even without -R.
+		parts := prURL.FindStringSubmatch(s)
+		if parts != nil {
+			// A github.com URL must not be redirected by GH_HOST.
+			ref.host = "github.com"
+		} else {
+			parts = prShorthand.FindStringSubmatch(s)
+		}
+		if parts != nil {
+			ref.owner, ref.repo, s = parts[1], parts[2], parts[3]
+		}
+		number, err := strconv.Atoi(s)
+		if err != nil || number <= 0 {
+			return prRef{}, fmt.Errorf("invalid PR reference: %s", args[0])
+		}
+		ref.number = number
+		if ref.owner != "" {
+			return ref, nil
+		}
+	}
+
+	repo, err := resolveRepo(repoFlag)
+	if err != nil {
+		return prRef{}, fmt.Errorf("detecting repository: %w", err)
+	}
+	ref.owner, ref.repo = repo.Owner, repo.Name
+	if len(args) == 0 {
+		ref.number, err = detectPRForCurrentBranch()
+	}
+	return ref, err
 }
 
 type issueRef struct {

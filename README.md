@@ -43,9 +43,15 @@ gh watch <command> [flags]
 
 ### Commands
 
-#### `gh watch pr [<number>] [flags]`
+#### `gh watch pr [<number>|<url>|<owner/repo#number>] [flags]`
 
-Watch a pull request for state changes. If no PR number is given, the PR for the current branch is detected automatically.
+Watch a pull request for state changes. With no argument, the PR for the current branch is detected automatically. A number uses the current repository or `-R`. A GitHub URL or `owner/repo#number` specifies the repository directly, even outside a checkout.
+
+```sh
+gh watch pr 42 -R owner/repo
+gh watch pr https://github.com/owner/repo/pull/42
+gh watch pr owner/repo#42
+```
 
 #### `gh watch issue <number-or-url> [flags]`
 
