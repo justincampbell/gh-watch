@@ -61,7 +61,7 @@ func main() {
 			ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 			defer cancel()
 
-			fetcher := pr.NewFetcher()
+			fetcher := pr.NewFetcher(ref.host)
 
 			return poller.Run(ctx, poller.Config[pr.State]{
 				Fetch: func() (*pr.State, error) {
@@ -293,6 +293,7 @@ func resolveRepo(flag string) (repository.Repository, error) {
 }
 
 type prRef struct {
+	host   string
 	owner  string
 	repo   string
 	number int
@@ -309,7 +310,10 @@ func resolvePR(args []string, repoFlag string) (prRef, error) {
 		s := args[0]
 		// Qualified references work outside a checkout, even without -R.
 		parts := prURL.FindStringSubmatch(s)
-		if parts == nil {
+		if parts != nil {
+			// A github.com URL must not be redirected by GH_HOST.
+			ref.host = "github.com"
+		} else {
 			parts = prShorthand.FindStringSubmatch(s)
 		}
 		if parts != nil {

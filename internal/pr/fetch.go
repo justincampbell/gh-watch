@@ -14,10 +14,13 @@ type Fetcher interface {
 }
 
 // GraphQLFetcher uses the GitHub GraphQL API via go-gh.
-type GraphQLFetcher struct{}
+type GraphQLFetcher struct {
+	host string
+}
 
-func NewFetcher() Fetcher {
-	return &GraphQLFetcher{}
+// NewFetcher uses the configured default host when host is empty.
+func NewFetcher(host string) Fetcher {
+	return &GraphQLFetcher{host: host}
 }
 
 type graphQLResponse struct {
@@ -74,7 +77,7 @@ type graphQLResponse struct {
 }
 
 func (f *GraphQLFetcher) Fetch(owner, repo string, number int) (*State, error) {
-	client, err := api.DefaultGraphQLClient()
+	client, err := api.NewGraphQLClient(api.ClientOptions{Host: f.host})
 	if err != nil {
 		return nil, fmt.Errorf("creating GraphQL client: %w", err)
 	}
