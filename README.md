@@ -47,13 +47,14 @@ gh watch <command> [flags]
 
 Watch a pull request for state changes. If no PR number is given, the PR for the current branch is detected automatically.
 
-#### `gh watch issue <number-or-url> [flags]`
+#### `gh watch issue <number|owner/repo#number|url> [flags]`
 
-Watch an issue for comments, labels, assignees, linked pull requests, and closing or reopening. Accepts an issue number (in the current repo, or the one given with `-R`) or a full GitHub issue URL:
+Watch an issue for comments, labels, assignees, linked pull requests, and closing or reopening. Accepts an issue number (in the current repo, or the one given with `-R`), an `owner/repo#number` reference, or a full GitHub issue URL:
 
 ```
 gh watch issue 12
 gh watch issue 12 -R owner/repo --exit-on issue-closed
+gh watch issue owner/repo#12 --exit-on issue-closed
 gh watch issue https://github.com/owner/repo/issues/12
 ```
 

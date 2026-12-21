@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -227,11 +228,11 @@ func main() {
 	tagCmd.Flags().StringVar(&contains, "contains", "", "Only report tags whose commit contains this commit SHA")
 
 	issueCmd := &cobra.Command{
-		Use:   "issue <number-or-url>",
+		Use:   "issue <number|owner/repo#number|url>",
 		Short: "Watch an issue for comments and state changes",
 		Long: "Monitors an issue, polling for comments, labels, assignees, linked pull\n" +
-			"requests, and closing or reopening. Accepts an issue number or a GitHub\n" +
-			"issue URL (https://github.com/owner/repo/issues/123).\n\n" +
+			"requests, and closing or reopening. Accepts an issue number, owner/repo#123,\n" +
+			"or a GitHub issue URL (https://github.com/owner/repo/issues/123).\n\n" +
 			"issue-closed does not end the watch on its own, so a reopen can still be\n" +
 			"seen; use --exit-on issue-closed to stop when the issue closes.",
 		Args: cobra.ExactArgs(1),
@@ -239,12 +240,12 @@ func main() {
 			var owner, repoName string
 			var number int
 
-			if ref, err := parseIssueURL(args[0]); err == nil {
+			if ref, err := parseIssueRef(args[0]); err == nil {
 				owner, repoName, number = ref.owner, ref.repo, ref.number
 			} else {
 				number, err = strconv.Atoi(strings.TrimPrefix(args[0], "#"))
 				if err != nil {
-					return fmt.Errorf("invalid issue number or URL: %s", args[0])
+					return fmt.Errorf("invalid issue reference: %s", args[0])
 				}
 				repo, err := resolveRepo(repoFlag)
 				if err != nil {
@@ -313,7 +314,17 @@ type issueRef struct {
 	number int
 }
 
-func parseIssueURL(s string) (*issueRef, error) {
+var issueShorthand = regexp.MustCompile(`^([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)#([0-9]+)$`)
+
+func parseIssueRef(s string) (*issueRef, error) {
+	if parts := issueShorthand.FindStringSubmatch(s); parts != nil {
+		number, err := strconv.Atoi(parts[3])
+		if err != nil || number < 1 {
+			return nil, fmt.Errorf("invalid issue number: %s", parts[3])
+		}
+		return &issueRef{owner: parts[1], repo: parts[2], number: number}, nil
+	}
+
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" {
 		return nil, fmt.Errorf("not a URL")
